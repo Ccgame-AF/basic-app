@@ -122,24 +122,29 @@ public class EditService extends Service {
         return START_NOT_STICKY;
     }
 
-    // Tinggi video yang tampil (sudah memperhitungkan rotasi)
+    // Tinggi video yang tampil (sudah memperhitungkan rotasi). 0 kalau gagal dibaca.
     private int sourceHeight(Uri uri) {
         MediaMetadataRetriever r = new MediaMetadataRetriever();
+        int result = 0;
         try {
             r.setDataSource(this, uri);
             String h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
             String w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
             String rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
-            if (h == null || w == null) return 0;
-            int height = Integer.parseInt(h);
-            int width = Integer.parseInt(w);
-            int turn = rot == null ? 0 : Integer.parseInt(rot);
-            return (turn == 90 || turn == 270) ? width : height;
-        } catch (Exception e) {
-            return 0;
-        } finally {
-            r.release();
+            if (h != null && w != null) {
+                int height = Integer.parseInt(h);
+                int width = Integer.parseInt(w);
+                int turn = rot == null ? 0 : Integer.parseInt(rot);
+                result = (turn == 90 || turn == 270) ? width : height;
+            }
+        } catch (Throwable e) {
+            result = 0;
         }
+        try {
+            r.release();
+        } catch (Throwable ignored) {
+        }
+        return result;
     }
 
     // Rekaman terbaru yang disimpan Rexfy di Download/Rekam (cadangan)
