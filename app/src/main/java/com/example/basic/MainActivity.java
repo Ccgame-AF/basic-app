@@ -44,11 +44,11 @@ public class MainActivity extends AppCompatActivity {
                 pushState();
             });
 
-    // Memilih rekaman, lalu menanyakan mode (HD dan frame gen) sebelum proses dimulai
+    // Memilih rekaman, lalu menanyakan resolusi dan frame gen secara terpisah
     private final ActivityResultLauncher<String[]> pickRecording =
             registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> {
                 if (uri == null) return;
-                showEditChoices(uri.toString());
+                askResolution(uri.toString());
             });
 
     @Override
@@ -97,16 +97,32 @@ public class MainActivity extends AppCompatActivity {
         web.loadUrl("file:///android_asset/index.html");
     }
 
-    // Pilihan proses: resolusi 2X tetap, dan frame gen 2X, 3X, atau 4X (menjadi 60, 90, 120 fps)
-    private void showEditChoices(String input) {
-        String[] labels = {"Frame gen 2X (60 fps)", "Frame gen 3X (90 fps)", "Frame gen 4X (120 fps)"};
-        int[] multipliers = {2, 3, 4};
+    // Pilihan 1: resolusi 2X, atau tanpa perubahan resolusi
+    private void askResolution(String input) {
         new AlertDialog.Builder(this)
-                .setTitle("Pilih frame gen")
+                .setTitle("Resolusi")
+                .setItems(new String[]{"2X resolusi (tinggi dikali 2)", "Tanpa ubah resolusi"}, (dialog, which) ->
+                        askFrameGen(input, which == 0))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    // Pilihan 2: frame gen, terpisah dari resolusi (belum tersedia, akan diisi nanti)
+    private void askFrameGen(String input, boolean resolution) {
+        String[] labels = {
+                "Tanpa frame gen",
+                "Frame gen 2X (belum tersedia)",
+                "Frame gen 3X (belum tersedia)",
+                "Frame gen 4X (belum tersedia)"
+        };
+        int[] multipliers = {1, 2, 3, 4};
+        new AlertDialog.Builder(this)
+                .setTitle("Frame gen")
                 .setItems(labels, (dialog, which) -> {
                     Intent edit = new Intent(this, EditService.class);
                     edit.setAction(EditService.ACTION_START);
                     edit.putExtra(EditService.EXTRA_INPUT, input);
+                    edit.putExtra(EditService.EXTRA_RESOLUTION, resolution);
                     edit.putExtra(EditService.EXTRA_FRAME_GEN, multipliers[which]);
                     startForegroundService(edit);
                 })
@@ -201,7 +217,7 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> openUrl("https://github.com/Ccgame-AF/RexFY/releases"));
         }
 
-        // Tombol "Uji proses video": pilih rekaman, lalu pilih mode frame gen
+        // Tombol "Uji proses video": pilih rekaman, lalu pilih resolusi dan frame gen
         @JavascriptInterface
         public void testEdit() {
             runOnUiThread(() -> pickRecording.launch(new String[]{"video/*"}));
