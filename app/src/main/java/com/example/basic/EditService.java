@@ -10,6 +10,7 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.database.Cursor;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -39,13 +40,14 @@ import java.util.List;
 public class EditService extends Service {
     public static final String ACTION_START = "EDIT_START";
     public static final String ACTION_CANCEL = "EDIT_CANCEL";
-    public static final String EXTRA_HEIGHT = "height";
     // Alamat rekaman yang dipilih pengguna (content://...)
     public static final String EXTRA_INPUT = "input";
+    // Resolusi 2X: true = tinggi dikali 2, false = tanpa ubah resolusi
+    public static final String EXTRA_RESOLUTION = "resolution";
+    // Frame gen: 1 = tanpa, 2/3/4 = belum tersedia (hanya dicatat)
     public static final String EXTRA_FRAME_GEN = "frame_gen";
-    // Tidak dipakai lagi, tetap ada agar kode lama di MainActivity bisa dikompilasi
-    public static final String EXTRA_TOTAL = "total";
 
+    private static final float FACTOR = 2f;
     private static final String CHANNEL = "edit";
     private static final String FOLDER = "Download/Rekam/2X resolution";
     private static final int PROGRESS_ID = 2;
@@ -56,6 +58,7 @@ public class EditService extends Service {
     private Transformer transformer;
     private String tempPath = "";
     private String outName = "";
+    private String note = "";
     private boolean finished;
 
     private final Runnable tick = new Runnable() {
@@ -97,16 +100,46 @@ public class EditService extends Service {
             startForeground(PROGRESS_ID, first);
         }
 
-        int height = intent.getIntExtra(EXTRA_HEIGHT, 1440);
-        // Rekaman yang dipilih pengguna; kalau tidak ada, pakai rekaman terbaru
         String chosen = intent.getStringExtra(EXTRA_INPUT);
         Uri input = chosen != null ? Uri.parse(chosen) : latestRecording();
         if (input == null) {
             finish(false, "Belum ada rekaman di Download/Rekam");
             return START_NOT_STICKY;
         }
-        start(input, height);
+
+        boolean resolution = intent.getBooleanExtra(EXTRA_RESOLUTION, true);
+        int frameGen = intent.getIntExtra(EXTRA_FRAME_GEN, 1);
+        if (frameGen > 1) note = "Frame gen " + frameGen + "X belum tersedia, hanya resolusi yang diproses.";
+
+        int source = sourceHeight(input);
+        if (source <= 0) {
+            finish(false, "Tidak bisa membaca ukuran video");
+            return START_NOT_STICKY;
+        }
+        // Tinggi tujuan dibuat genap, sesuai syarat encoder
+        int target = resolution ? (Math.round(source * FACTOR) & ~1) : 0;
+        start(input, target, resolution);
         return START_NOT_STICKY;
+    }
+
+    // Tinggi video yang tampil (sudah memperhitungkan rotasi)
+    private int sourceHeight(Uri uri) {
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(this, uri);
+            String h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            String w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String rot = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            if (h == null || w == null) return 0;
+            int height = Integer.parseInt(h);
+            int width = Integer.parseInt(w);
+            int turn = rot == null ? 0 : Integer.parseInt(rot);
+            return (turn == 90 || turn == 270) ? width : height;
+        } catch (Exception e) {
+            return 0;
+        } finally {
+            r.release();
+        }
     }
 
     // Rekaman terbaru yang disimpan Rexfy di Download/Rekam (cadangan)
@@ -125,15 +158,13 @@ public class EditService extends Service {
         return null;
     }
 
-    private void start(Uri input, int height) {
-        // Ditulis dulu ke cache aplikasi, lalu disalin ke Download/Rekam/2X resolution setelah selesai
-        outName = "rekam_2x_" + System.currentTimeMillis() + ".mp4";
+    private void start(Uri input, int target, boolean resolution) {
+        outName = (resolution ? "rekam_2x_" : "rekam_") + System.currentTimeMillis() + ".mp4";
         tempPath = new File(getCacheDir(), outName).getAbsolutePath();
 
-        // Tinggi tujuan (1440 = 2X dari 720p). Lebarnya mengikuti perbandingan layar.
-        Presentation scale = Presentation.createForHeight(height);
+        // Tanpa ubah resolusi, daftar efek video dibiarkan kosong
         List<Effect> video = new ArrayList<>();
-        video.add(scale);
+        if (resolution) video.add(Presentation.createForHeight(target));
         List<AudioProcessor> audio = new ArrayList<>();
         EditedMediaItem item = new EditedMediaItem.Builder(MediaItem.fromUri(input.toString()))
                 .setEffects(new Effects(audio, video))
@@ -197,6 +228,7 @@ public class EditService extends Service {
         if (finished) return;
         finished = true;
         main.removeCallbacks(tick);
+        if (!note.isEmpty()) message = message + "\n" + note;
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.notify(DONE_ID, doneNotification(ok, message));
         stopForeground(Service.STOP_FOREGROUND_REMOVE);
@@ -208,7 +240,7 @@ public class EditService extends Service {
         PendingIntent pi = PendingIntent.getService(this, 1, cancel, PendingIntent.FLAG_IMMUTABLE);
         return new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("Memproses video (2X)")
+                .setContentTitle("Memproses video")
                 .setContentText(percent + "%")
                 .setProgress(100, percent, false)
                 .setOngoing(true)
@@ -222,6 +254,7 @@ public class EditService extends Service {
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentTitle(ok ? "Selesai" : "Tidak selesai")
                 .setContentText(message)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
                 .setAutoCancel(true)
                 .build();
     }
